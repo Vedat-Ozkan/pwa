@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import { LEAK_SOURCES, WORK_STATUSES } from '../lib/constants.js'
 import { fmtDate, photoSrc } from '../lib/utils.js'
+import { supabase } from '../lib/supabase.js'
 
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent)
 
@@ -46,9 +47,10 @@ export default function ReportPDFPreview({ form, client, site, company, reportId
     setCached(null)
     ;(async () => {
       try {
+        const { data: { session } } = await supabase.auth.getSession()
         const res = await fetch('/api/generate-pdf', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
           body: JSON.stringify({ reportId }),
         })
         if (res.status === 410) {

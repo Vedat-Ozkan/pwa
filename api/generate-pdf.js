@@ -90,6 +90,12 @@ export default async function handler(req, res) {
     process.env.SUPABASE_SERVICE_ROLE_KEY
   )
 
+  const token = req.headers.authorization?.replace(/^Bearer /, '')
+  if (!token || token !== process.env.CRON_SECRET) {
+    const { data: { user } = {} } = token ? await supabase.auth.getUser(token) : {}
+    if (!user) return res.status(401).json({ error: 'Unauthorized' })
+  }
+
   const { data: report, error } = await supabase
     .from('reports')
     .select('*, job_sites(*, clients(*))')

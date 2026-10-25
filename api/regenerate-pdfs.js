@@ -44,7 +44,7 @@ export default async function handler(req, res) {
     try {
       const r = await fetch(`${origin}/api/generate-pdf`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${process.env.CRON_SECRET}` },
         body: JSON.stringify({ reportId: id, force: true }),
       })
       if (!r.ok) {
