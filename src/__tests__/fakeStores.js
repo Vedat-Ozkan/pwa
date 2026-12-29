@@ -7,7 +7,7 @@ function matches(row, column, condition) {
   const value = row[column] ?? null
   if (condition === 'is.null') return value === null
   if (condition === 'not.is.null') return value !== null
-  if (condition.startsWith('eq.')) return String(value) === condition.slice(3)
+  if (condition.startsWith('eq.')) return String(value).toLowerCase() === condition.slice(3).toLowerCase()
   throw new Error(`Fake database cannot filter ${column}=${condition}`)
 }
 
@@ -18,6 +18,9 @@ function json(body, status = 200) {
 export function installFakeStores() {
   const stores = {
     reports: [],
+    purged_report_archives: [],
+    failDatabase: () => false,
+    emptyFiles: new Set(),
     r2: new Map(),
     pdfs: new Map(),
     photoBucket: new Map(),
@@ -30,9 +33,10 @@ export function installFakeStores() {
     beforePdfUpload: () => {},
   }
 
-  function database(request, url, body) {
+  function database(table, request, url, body) {
+    if (stores.failDatabase({ table, method: request.method })) return json({ message: 'database unavailable' }, 500)
     const filters = [...url.searchParams].filter(([key]) => key !== 'select')
-    const rows = stores.reports.filter(row => filters.every(([column, condition]) => matches(row, column, condition)))
+    const rows = stores[table].filter(row => filters.every(([column, condition]) => matches(row, column, condition)))
     if (request.method === 'PATCH') rows.forEach(row => Object.assign(row, body))
     const answer = structuredClone(rows)
     if (!request.headers.get('Accept')?.includes('vnd.pgrst.object')) return json(answer)
@@ -55,7 +59,8 @@ export function installFakeStores() {
       return json({})
     }
     if (path === '/rest/v1/company_settings') return json({ id: 1, company_name: 'HSX' })
-    if (path === '/rest/v1/reports') return database(request, url, body)
+    const table = path.replace('/rest/v1/', '')
+    if (['reports', 'purged_report_archives'].includes(table)) return database(table, request, url, body)
     if (path === '/auth/v1/user') {
       const user = stores.users.get(request.headers.get('Authorization').replace('Bearer ', ''))
       return user ? json(user) : json({ message: 'invalid token' }, 401)
@@ -71,7 +76,7 @@ export function installFakeStores() {
     if (stores.failR2(name)) throw new Error('R2 unavailable')
     if (name === 'ListObjectsV2Command') {
       const files = [...stores.r2].filter(([key]) => key.startsWith(command.input.Prefix))
-      return { Contents: files.map(([Key, modified]) => ({ Key, LastModified: new Date(modified) })) }
+      return { Contents: files.map(([Key, modified]) => ({ Key, LastModified: new Date(modified), Size: stores.emptyFiles.has(Key) ? 0 : 1000 })) }
     }
     if (name === 'PutObjectCommand') {
       const { Key, Body, ContentType } = command.input

@@ -19,7 +19,7 @@ vi.mock('puppeteer', () => ({
 }))
 
 const CLIENT = '11111111-1111-4111-8111-111111111111'
-const REPORT = '33333333-3333-4333-8333-333333333333'
+const REPORT = 'abcd3333-3333-4333-8333-333333333333'
 const ARCHIVE = `${REPORT}.pdf`
 const OLD_PHOTO = `${CLIENT}/${REPORT}/before/44444444-4444-4444-8444-444444444444.jpg`
 const NEW_PHOTO = `${CLIENT}/${REPORT}/after/55555555-5555-4555-8555-555555555555.jpg`
@@ -52,8 +52,8 @@ afterEach(() => {
   expect(stores.deletions).toEqual([])
 })
 
-const requestPdf = ({ authorization = 'Bearer crew-token', force } = {}) =>
-  call(generatePdf, { method: 'POST', authorization, body: { reportId: REPORT, force } })
+const requestPdf = ({ authorization = 'Bearer crew-token', force, reportId = REPORT } = {}) =>
+  call(generatePdf, { method: 'POST', authorization, body: { reportId, force } })
 
 function edit(findings, updated_at) {
   report.data.findings = findings
@@ -70,6 +70,7 @@ function purgePhotos() {
   stores.r2.delete(`photos/${OLD_PHOTO}`)
   report.data.photos.before = [PLACEHOLDER]
   report.photos_purged_at = '2026-11-01T08:00:00Z'
+  stores.purged_report_archives.push({ report_id: REPORT, pdf_path: ARCHIVE })
 }
 
 function addNewPhoto() {
@@ -127,12 +128,29 @@ it('returns the archived PDF when an old app version cleared the purge mark and 
   expect(stores.r2.has(`photos/${NEW_PHOTO}`)).toBe(true)
 })
 
-it('returns the archived PDF when only the purge mark is left', async () => {
+it('returns the archived PDF when a forgotten upload from before the archive is still in R2', async () => {
   purgePhotos()
-  edit('findings-second', '2026-11-05T10:00:00+00:00')
+  addNewPhoto()
+  report.photos_purged_at = null
   report.data.photos.before = []
-  stores.r2.set(`photos/${OLD_PHOTO}`, '2026-10-01T09:00:00Z')
-  expectArchive(await requestPdf())
+  stores.r2.set(`photos/${CLIENT}/${REPORT}/before/66666666-6666-4666-8666-666666666666.jpg`, '2026-10-01T09:00:00Z')
+  expectArchive(await requestPdf({ force: true }))
+})
+
+it('returns the archived PDF for a report id in capitals', async () => {
+  purgePhotos()
+  expectArchive(await requestPdf({ reportId: REPORT.toUpperCase() }))
+})
+
+it.each([
+  ['empty', () => stores.emptyFiles.add(ARCHIVE)],
+  ['absent', () => stores.r2.delete(ARCHIVE)],
+])('refuses to serve an %s archive, and makes no PDF in its place', async (_, breakArchive) => {
+  purgePhotos()
+  report.data.photos.before = []
+  breakArchive()
+  expect(await requestPdf()).toMatchObject({ status: 409, body: { error: 'The archived PDF is missing or empty' } })
+  expect(stores.pdfs.size).toBe(0)
 })
 
 it('returns the archived PDF when the report row points elsewhere', async () => {
@@ -141,13 +159,27 @@ it('returns the archived PDF when the report row points elsewhere', async () => 
   expectArchive(await requestPdf())
 })
 
-it('makes no PDF when the archive cannot be looked up', async () => {
+it.each([
+  ['the list of archives', () => { stores.failDatabase = ({ table }) => table === 'purged_report_archives' }],
+  ['R2', () => { stores.failR2 = name => name === 'ListObjectsV2Command' }],
+])('makes no PDF when %s cannot be read', async (_, breakLookup) => {
   purgePhotos()
-  edit('findings-second', '2026-11-05T10:00:00+00:00')
-  stores.failR2 = name => name === 'ListObjectsV2Command'
+  report.data.photos.before = []
+  breakLookup()
   expect((await requestPdf()).status).toBe(500)
   expect(stores.pdfs.size).toBe(0)
-  expect(report.pdf_storage).toBe('r2')
+  expect(report.pdf_path).toBe(ARCHIVE)
+})
+
+it.each([
+  ['its photos were copied to R2 after archiving', () => stores.r2.set(`photos/${OLD_PHOTO}`, '2026-10-10T09:00:00Z')],
+  ['it got its first photo after archiving', () => { stores.r2.delete(`photos/${OLD_PHOTO}`); report.data.photos.before = [] }],
+])('makes a new PDF of an archived report when %s', async (_, arrange) => {
+  archivePdf()
+  arrange()
+  addNewPhoto()
+  expect(storedPdf(await requestPdf())).toBe('%PDF findings-second')
+  expect(stores.r2.has(ARCHIVE)).toBe(true)
 })
 
 it('makes a new PDF beside the archive while the photos are still there', async () => {
@@ -165,8 +197,8 @@ it('makes a new PDF beside the archive while the photos are still there', async 
 
 it('stores a new PDF in its own R2 folder and signs a link that lasts a week', async () => {
   edit('findings-second', '2026-10-02T10:00:00+00:00')
-  const response = await requestPdf()
-  expect([...stores.pdfs.keys()]).toEqual([`pdfs/${REPORT}/${Date.parse('2026-10-02T10:00:00Z')}.pdf`])
+  const response = await requestPdf({ reportId: REPORT.toUpperCase() })
+  expect([...stores.pdfs.keys()]).toEqual([expect.stringMatching(new RegExp(`^pdfs/${REPORT}/[0-9a-f-]{36}\\.pdf$`))])
   expect(report).toMatchObject({ pdf_storage: 'r2', pdf_path: [...stores.pdfs.keys()][0] })
   expect(new URL(response.body.url).searchParams.get('X-Amz-Expires')).toBe('604800')
 
@@ -188,35 +220,70 @@ it('makes a new PDF when the row says archived but the archive is gone', async (
   expect(storedPdf(await requestPdf())).toBe('%PDF findings-first')
 })
 
-it('keeps the PDF of the last edit when an older one finishes later', async () => {
-  edit('findings-second', '2026-10-02T10:00:00+00:00')
-  let release
-  const held = new Promise(resolve => { release = resolve })
-  let uploading
-  const started = new Promise(resolve => { uploading = resolve })
-  stores.beforePdfUpload = async (pdf) => {
-    if (pdf !== '%PDF findings-second') return
-    uploading()
-    await held
-  }
-  const older = requestPdf()
-  await started
-  edit('findings-third', '2026-10-03T10:00:00+00:00')
-  const newer = await requestPdf()
-  release()
+function holdUpload(content) {
+  const held = {}
+  const released = new Promise(resolve => { held.release = resolve })
+  held.started = new Promise((resolve) => {
+    stores.beforePdfUpload = async (pdf) => {
+      if (pdf !== content || held.used) return
+      held.used = true
+      resolve()
+      await released
+    }
+  })
+  return held
+}
 
-  expect((await older).status).toBe(500)
+it.each([
+  ['a day', '2026-10-02T10:00:00+00:00', '2026-10-03T10:00:00+00:00'],
+  ['half a millisecond', '2026-10-02T10:00:00.1234+00:00', '2026-10-02T10:00:00.1239+00:00'],
+])('keeps the PDF of the last edit, %s later, when an older one finishes last', async (_, first, second) => {
+  edit('findings-second', first)
+  const upload = holdUpload('%PDF findings-second')
+  const older = requestPdf()
+  await upload.started
+  edit('findings-third', second)
+  const newer = await requestPdf()
+  upload.release()
+
   expect(storedPdf(newer)).toBe('%PDF findings-third')
+  expect(storedPdf(await older)).toBe('%PDF findings-third')
   const next = await requestPdf()
   expect(next.body.cached).toBe(true)
   expect(storedPdf(next)).toBe('%PDF findings-third')
 })
 
-it('gives two simultaneous requests the same current PDF', async () => {
+it('gives no PDF when the report was saved while it was made and has no newer one yet', async () => {
   edit('findings-second', '2026-10-02T10:00:00+00:00')
-  const responses = await Promise.all([requestPdf(), requestPdf()])
-  expect(responses.map(storedPdf)).toEqual(['%PDF findings-second', '%PDF findings-second'])
-  expect(stores.pdfs.size).toBe(1)
+  const upload = holdUpload('%PDF findings-second')
+  const older = requestPdf()
+  await upload.started
+  edit('findings-third', '2026-10-03T10:00:00+00:00')
+  upload.release()
+  expect((await older).status).toBe(500)
+  expect(report.pdf_path).toBe(ARCHIVE)
+})
+
+it('gives a slower request for the same version the PDF that was recorded first', async () => {
+  edit('findings-second', '2026-10-02T10:00:00+00:00')
+  const upload = holdUpload('%PDF findings-second')
+  const slower = requestPdf()
+  await upload.started
+  const winner = await requestPdf()
+  upload.release()
+  expect(new URL((await slower).body.url).pathname).toBe(new URL(winner.body.url).pathname)
+  expect(report.pdf_path).toBe(new URL(winner.body.url).pathname.slice(1))
+})
+
+it('leaves the current PDF untouched when a forced one cannot be recorded', async () => {
+  edit('findings-second', '2026-10-02T10:00:00+00:00')
+  const current = (await requestPdf()).body.url
+  report.data.findings = 'findings-other'
+  stores.failDatabase = ({ method }) => method === 'PATCH'
+  expect((await requestPdf({ force: true })).status).toBe(500)
+  const next = await requestPdf()
+  expect(new URL(next.body.url).pathname).toBe(new URL(current).pathname)
+  expect(storedPdf(next)).toBe('%PDF findings-second')
 })
 
 it.each([

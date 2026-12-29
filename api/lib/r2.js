@@ -72,15 +72,15 @@ async function listR2Objects(prefix) {
 }
 
 export async function findR2Pdf(key) {
-  return (await listR2Objects(key)).find(object => object.Key === key)
+  return (await listR2Objects(key)).find(object => object.Key === key && object.Size > 0)
 }
 
 // Report photos share the bucket under photos/, keyed by the same
 // {clientId}/{reportId}/{label}/{id} path they had in Supabase Storage.
 const PHOTO_PREFIX = 'photos/'
 
-export function listR2Photos(folder = '') {
-  return listR2Objects(PHOTO_PREFIX + folder)
+export function listR2Photos() {
+  return listR2Objects(PHOTO_PREFIX)
 }
 
 export async function uploadR2Photo(path, body, contentType) {

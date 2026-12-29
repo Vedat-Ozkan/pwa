@@ -3,7 +3,7 @@
 Report photos live in a private Cloudflare R2 bucket under `photos/`: the
 browser uploads them directly with a signed URL from `/api/photos`. The bucket
 root holds archived PDFs named `{reportId}.pdf`, made by a former archive job.
-New PDFs go to `pdfs/{reportId}/`, one per saved version of a report. PDFs made
+New PDFs go to `pdfs/{reportId}/`, each under its own random name. PDFs made
 before that may still be in Supabase and are served from there. The app deletes
 nothing from either store.
 

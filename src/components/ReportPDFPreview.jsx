@@ -31,7 +31,7 @@ function runAction(action, { file, url, filename }) {
 }
 
 export default function ReportPDFPreview({ form, client, site, company, reportId, isNew, savedVersion = 0, isDirty = false, onSave, archived = false, onArchived }) {
-  // status: 'idle' | 'loading' | 'ready' | 'error' | 'photo-missing'
+  // status: 'idle' | 'loading' | 'ready' | 'error' | 'photo-missing' | 'archive-missing'
   const [status, setStatus] = useState('idle')
   const [cached, setCached] = useState(null)   // { file, url, filename }
   const [pending, setPending] = useState(null) // 'share' | 'download' | null
@@ -56,6 +56,7 @@ export default function ReportPDFPreview({ form, client, site, company, reportId
           body: JSON.stringify({ reportId }),
         })
         if (res.status === 424) failure = 'photo-missing'
+        if (res.status === 409) failure = 'archive-missing'
         if (!res.ok) throw new Error(`Server ${res.status}`)
         const { url, filename, archived } = await res.json()
         if (cancelled) return
@@ -101,7 +102,7 @@ export default function ReportPDFPreview({ form, client, site, company, reportId
     if (cached) { runAction(action, cached); return }
     pendingRef.current = action
     setPending(action)
-    if (status === 'error' || status === 'photo-missing') setRetryKey(k => k + 1)
+    if (['error', 'photo-missing', 'archive-missing'].includes(status)) setRetryKey(k => k + 1)
   }
 
   return (
@@ -159,6 +160,11 @@ export default function ReportPDFPreview({ form, client, site, company, reportId
               If it keeps failing, remove the photo that does not show above and save.
             </p>
           )}
+          {status === 'archive-missing' && !pending && (
+            <p style={{ fontSize: 12, color: '#f87171', textAlign: 'center', marginTop: 8 }}>
+              The archived PDF of this report is missing or empty. No new one is made, because its photos were only in there. Tell the office.
+            </p>
+          )}
         </>
       )}
     </div>
@@ -171,6 +177,7 @@ function StatusPill({ status }) {
     ready:   { text: 'PDF ready',       color: 'rgba(255,255,255,0.85)', dot: '#4ade80' },
     error:   { text: 'Preparation failed', color: '#fca5a5', dot: '#f87171' },
     'photo-missing': { text: 'A photo could not be loaded', color: '#fca5a5', dot: '#f87171' },
+    'archive-missing': { text: 'The archived PDF is damaged', color: '#fca5a5', dot: '#f87171' },
     dirty:   { text: 'Unsaved changes — will save on Download/Share', color: 'rgba(255,255,255,0.7)', dot: '#e0b84a' },
   }
   const info = map[status]

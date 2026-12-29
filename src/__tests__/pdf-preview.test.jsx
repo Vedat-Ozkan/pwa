@@ -26,6 +26,12 @@ it('tells the crew when a photo keeps the PDF from being made', async () => {
   expect(await screen.findByText(PHOTO_MESSAGE)).toBeInTheDocument()
 })
 
+it('tells the crew when the archived PDF is damaged', async () => {
+  status = 409
+  openPreview()
+  expect(await screen.findByText(/archived PDF of this report is missing or empty/)).toBeInTheDocument()
+})
+
 it.each([
   [424, PHOTO_MESSAGE],
   [500, /Could not prepare PDF/],
