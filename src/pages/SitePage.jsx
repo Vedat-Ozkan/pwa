@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { supabase } from '../lib/supabase.js'
 import { Toast, useToast } from '../components/Toast.jsx'
-import { deleteWithUndo, deleteReportFiles, fmtDate } from '../lib/utils.js'
+import { deleteWithUndo, fmtDate } from '../lib/utils.js'
 
 function fmtDateTime(iso) {
   const d = new Date(iso)
@@ -45,10 +45,6 @@ export default function SitePage() {
     setConfirmDeleteId(null)
     deleteWithUndo({
       item: report, setItems: setReports, table: 'reports', label: 'Report deleted', show,
-      cleanupFiles: async () => {
-        const { data } = await supabase.from('reports').select('data, pdf_path, pdf_storage').eq('id', reportId).single()
-        if (data) await deleteReportFiles(data)
-      },
     })
   }
 

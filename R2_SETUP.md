@@ -1,11 +1,10 @@
-# Cloudflare R2 PDF archive setup
+# Cloudflare R2 storage setup
 
-The app keeps active PDFs in Supabase. After six days without a report edit,
-the daily archive job copies each fresh PDF to private Cloudflare R2 storage,
-verifies its byte size, updates the report row, and then deletes the Supabase
-copy. Report photos live in the same bucket under `photos/`: the browser
-uploads them directly with a signed URL from `/api/photos`, and they are
-purged under the existing 30-day policy.
+Report photos live in a private Cloudflare R2 bucket under `photos/`: the
+browser uploads them directly with a signed URL from `/api/photos`. The bucket
+root holds archived PDFs named `{reportId}.pdf`, made by a former archive job.
+New PDFs are stored in Supabase, one per saved version of a report. The app
+deletes nothing from either store.
 
 ## 1. Create a bucket-scoped API token
 
@@ -53,17 +52,10 @@ valid signed URL.
 
 ## 4. Apply the database migration
 
-Run `supabase-migration-r2-pdf-storage.sql` in the Supabase SQL Editor before
+Run `supabase/supabase-migration-r2-pdf-storage.sql` in the Supabase SQL Editor before
 deploying the application changes.
 
-## 5. Deploy and migrate the backlog
-
-Deploy after the migration and environment variables are in place. The daily
-cron migrates up to ten eligible PDFs per run. To process the initial backlog
-faster, invoke `/api/migrate-pdfs-to-r2` repeatedly with the existing
-`CRON_SECRET` bearer token until `attempted` returns `0`.
-
-## 6. Move existing photos to R2
+## 5. Move existing photos to R2
 
 Photos uploaded before the switch are still in Supabase's `report-photos`
 bucket and will not load until copied. Right after deploying, open the
@@ -71,6 +63,6 @@ project's **Settings → Cron Jobs** in Vercel and press **Run** on
 `/api/migrate-photos-to-r2` until its response shows `remaining: 0`. The job
 also runs daily to catch photos uploaded by PWA clients that were still on the
 old version; remove it from `vercel.json` once those runs report nothing to
-move.
+move. It copies only; the originals stay in Supabase.
 
 Never paste R2 credentials or `CRON_SECRET` into source control or chat.

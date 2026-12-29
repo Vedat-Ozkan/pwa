@@ -25,13 +25,7 @@
       "maxDuration": 60,
       "memory": 1024
     },
-    "api/cleanup-storage.js": {
-      "maxDuration": 60
-    },
     "api/regenerate-pdfs.js": {
-      "maxDuration": 60
-    },
-    "api/migrate-pdfs-to-r2.js": {
       "maxDuration": 60
     },
     "api/migrate-photos-to-r2.js": {

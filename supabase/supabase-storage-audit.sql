@@ -63,7 +63,8 @@ from storage.objects
 order by coalesce(nullif(metadata->>'size', '')::bigint, 0) desc
 limit 30;
 
--- 5. Storage objects that no current report owns.
+-- 5. Storage objects that no current report points to: earlier PDF versions,
+-- removed photos and files of deleted reports. The app keeps them on purpose.
 with referenced_photos as (
   select photo->>'path' as name
   from public.reports r
@@ -126,21 +127,11 @@ select
   pg_size_pretty(coalesce(sum(octet_length(photo->>'url')) filter (where photo ? 'url'), 0)::bigint) as url_bytes_before_json_overhead
 from photos;
 
--- 7. Current retention state. These counts help detect a stalled cron.
+-- 7. Where the PDFs are, and how many reports had their photos purged.
 select
   count(*) as reports,
   count(*) filter (where photos_purged_at is null) as photos_not_marked_purged,
   count(*) filter (where pdf_path is not null) as pdfs_retained,
   count(*) filter (where pdf_path is not null and pdf_storage = 'supabase') as pdfs_in_supabase,
-  count(*) filter (where pdf_path is not null and pdf_storage = 'r2') as pdfs_in_r2,
-  count(*) filter (where pdf_deleted_at is not null) as pdfs_deleted,
-  count(*) filter (
-    where photos_purged_at is null
-      and updated_at < now() - interval '60 days'
-  ) as overdue_photo_purges,
-  count(*) filter (
-    where pdf_path is not null
-      and pdf_deleted_at is null
-      and updated_at < now() - interval '365 days'
-  ) as overdue_pdf_purges
+  count(*) filter (where pdf_path is not null and pdf_storage = 'r2') as pdfs_in_r2
 from public.reports;

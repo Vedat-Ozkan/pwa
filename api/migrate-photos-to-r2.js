@@ -1,14 +1,15 @@
+import sharp from 'sharp'
 import { createClient } from '@supabase/supabase-js'
 import { isR2Configured, listR2Photos, uploadR2Photo } from './lib/r2.js'
 
 // Temporary backfill, on the daily cron until old PWA clients stop uploading
 // to Supabase: copies every photo still referenced by an unpurged report from
-// the Supabase report-photos bucket to R2 under the same path, then removes
-// the Supabase copy. Photos already in R2 are skipped. Each run copies in
+// the Supabase report-photos bucket to R2 under the same path and leaves the
+// Supabase copy alone. Photos already in R2 are skipped. Each run copies in
 // batches until its time budget is spent; trigger it from Vercel → Settings →
 // Cron Jobs → Run until `remaining` returns 0.
 // Supabase rate-limits concurrent downloads (429) and connections, so keep
-// batches small and remove each batch's Supabase copies in one call.
+// batches small.
 const BATCH_SIZE = 5
 const TIME_BUDGET_MS = 45 * 1000
 
@@ -22,6 +23,7 @@ async function migratePhoto(path) {
     const response = await fetch(supabasePhotoUrl(path))
     if (!response.ok) throw new Error(`Supabase download returned ${response.status}`)
     const body = Buffer.from(await response.arrayBuffer())
+    await sharp(body).metadata()
 
     await uploadR2Photo(path, body, response.headers.get('content-type') || 'image/jpeg')
 
@@ -36,7 +38,7 @@ export default async function handler(req, res) {
   if (!['GET', 'POST'].includes(req.method)) {
     return res.status(405).json({ error: 'Method not allowed' })
   }
-  if (req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
     return res.status(401).json({ error: 'Unauthorized' })
   }
   if (!process.env.VITE_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY) {
@@ -71,12 +73,6 @@ export default async function handler(req, res) {
   for (let i = 0; i < pending.length && Date.now() - startedAt < TIME_BUDGET_MS; i += BATCH_SIZE) {
     const batch = await Promise.all(pending.slice(i, i + BATCH_SIZE).map(migratePhoto))
     outcomes.push(...batch)
-
-    const copied = batch.filter(outcome => outcome.status === 'migrated').map(outcome => outcome.path)
-    if (copied.length) {
-      const { error: removeError } = await supabase.storage.from('report-photos').remove(copied)
-      if (removeError) console.warn('Copied batch to R2, but Supabase cleanup failed:', removeError.message)
-    }
   }
   const migrated = outcomes.filter(outcome => outcome.status === 'migrated').length
 

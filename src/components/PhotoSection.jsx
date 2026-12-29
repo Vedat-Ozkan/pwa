@@ -189,8 +189,6 @@ export default function PhotoSection({ label, displayLabel, photos, onChange, cl
   }
 
   function removePhoto(idx) {
-    const p = photos[idx]
-    if (p.path) photosApi({ action: 'delete', paths: [p.path] }).catch(err => console.error('Photo delete failed:', err))
     onChange(photos.filter((_, i) => i !== idx))
   }
 

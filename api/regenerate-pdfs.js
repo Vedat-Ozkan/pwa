@@ -7,12 +7,10 @@ import { createClient } from '@supabase/supabase-js'
 //
 // Only reports where photos_purged_at IS NULL are safe to touch: their
 // source photos are still live in R2, so generate-pdf.js can
-// re-inline them. Reports that already had photos purged must NOT be
-// regenerated — inlinePhoto() skips any photo with no live URL, so a forced
-// regen there would silently produce a PDF missing those photos, with no
-// way to get them back.
+// re-inline them. For reports that already had photos purged, generate-pdf.js
+// returns the archived PDF, the only place those photos still exist.
 export default async function handler(req, res) {
-  if (req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+  if (!process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
     return res.status(401).json({ error: 'Unauthorized' })
   }
 
@@ -30,7 +28,6 @@ export default async function handler(req, res) {
     .select('id')
     .is('photos_purged_at', null)
     .not('pdf_path', 'is', null)
-    .is('pdf_deleted_at', null)
 
   if (error) {
     console.error('Regen query failed:', error)
