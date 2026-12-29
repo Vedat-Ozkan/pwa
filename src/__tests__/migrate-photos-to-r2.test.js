@@ -29,6 +29,12 @@ it('copies a photo once and leaves the original alone', async () => {
   expect((await run()).body).toMatchObject({ attempted: 0, remaining: 0 })
 })
 
+it('also copies the photos of a report that is marked purged but still has them', async () => {
+  stores.reports[0].photos_purged_at = '2026-11-01T08:00:00Z'
+  stores.photoBucket.set(PHOTO, () => new Response(photo))
+  expect((await run()).body).toMatchObject({ migrated: 1, remaining: 0 })
+})
+
 it.each([
   ['an empty 204', () => new Response(null, { status: 204 })],
   ['an empty 200', () => new Response('')],

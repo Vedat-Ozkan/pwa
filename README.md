@@ -35,7 +35,7 @@ For a fresh database, run these files from `supabase/` in the Supabase SQL edito
 
 ## Photos and PDFs are never deleted
 
-The app never deletes a photo or a PDF by itself, also not when a photo, report, property or client is removed. The nightly cleanup described in files 4 and 5 no longer exists; only their columns are still used. For reports whose photos that cleanup removed, the archived PDF `{reportId}.pdf` in R2 is the only place the photos still exist. File 8 recorded those reports in `purged_report_archives`, which only the server can read: for them the app always returns the archived PDF and never makes another.
+The app never deletes a photo or a PDF by itself, also not when a photo, report, property or client is removed. The nightly cleanup described in files 4 and 5 no longer exists; only their columns are still used. For reports whose photos that cleanup removed, the archived PDF `{reportId}.pdf` in R2 is the only place the photos still exist. File 8 records those reports in `purged_report_archives`, which only the server can read: for them the app always returns the archived PDF and never makes another.
 
 ## Scripts
 

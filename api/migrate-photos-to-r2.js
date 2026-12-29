@@ -3,7 +3,7 @@ import { createClient } from '@supabase/supabase-js'
 import { isR2Configured, listR2Photos, uploadR2Photo } from './lib/r2.js'
 
 // Temporary backfill, on the daily cron until old PWA clients stop uploading
-// to Supabase: copies every photo still referenced by an unpurged report from
+// to Supabase: copies every photo still referenced by a report from
 // the Supabase report-photos bucket to R2 under the same path and leaves the
 // Supabase copy alone. Photos already in R2 are skipped. Each run copies in
 // batches until its time budget is spent; trigger it from Vercel → Settings →
@@ -60,7 +60,6 @@ export default async function handler(req, res) {
   const { data: reports, error } = await supabase
     .from('reports')
     .select('data')
-    .is('photos_purged_at', null)
   if (error) return res.status(500).json({ error: 'Query failed', detail: error.message })
 
   const inR2 = new Set((await listR2Photos()).map(object => object.Key.slice('photos/'.length)))

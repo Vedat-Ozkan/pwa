@@ -195,6 +195,24 @@ it('makes a new PDF beside the archive while the photos are still there', async 
   expect(storedPdf(next)).toBe('%PDF findings-second')
 })
 
+it.each([
+  ['with photos and a PDF', () => archivePdf()],
+  ['with photos and no PDF', () => Object.assign(report, { pdf_path: null, pdf_generated_at: null })],
+  ['without photos', () => { archivePdf(); report.data.photos.before = [] }],
+])('treats a report marked purged that lost nothing, %s, like any other', async (_, arrange) => {
+  arrange()
+  report.photos_purged_at = '2026-11-01T08:00:00Z'
+  const hadArchive = stores.r2.has(ARCHIVE)
+  const opened = await requestPdf()
+  expect(opened.body).toMatchObject({ cached: hadArchive })
+  expect(opened.body.archived).toBeUndefined()
+
+  addNewPhoto()
+  report.pdf_generated_at = null
+  expect(storedPdf(await requestPdf())).toBe('%PDF findings-second')
+  expect(stores.r2.has(ARCHIVE)).toBe(hadArchive)
+})
+
 it('stores a new PDF in its own R2 folder and signs a link that lasts a week', async () => {
   edit('findings-second', '2026-10-02T10:00:00+00:00')
   const response = await requestPdf({ reportId: REPORT.toUpperCase() })
