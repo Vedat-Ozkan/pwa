@@ -82,11 +82,11 @@ function expectArchive(response) {
   expect(response).toMatchObject({ status: 200, body: { archived: true } })
   expect(new URL(response.body.url).pathname).toBe(`/${ARCHIVE}`)
   expect(new URL(response.body.url).hostname).toContain('r2.cloudflarestorage.com')
-  expect(stores.pdfBucket.size).toBe(0)
+  expect(stores.pdfs.size).toBe(0)
   expect(stores.r2.get(ARCHIVE)).toBe('2026-10-08T08:30:00Z')
 }
 
-const storedPdf = response => stores.pdfBucket.get(new URL(response.body.url).pathname.split('/report-pdfs/')[1])
+const storedPdf = response => stores.pdfs.get(new URL(response.body.url).pathname.slice(1))
 
 it.each(['', 'Bearer undefined', 'Bearer ', 'Bearer expired-token'])('refuses a PDF request with authorization "%s"', async (authorization) => {
   const response = await requestPdf({ authorization })
@@ -146,7 +146,7 @@ it('makes no PDF when the archive cannot be looked up', async () => {
   edit('findings-second', '2026-11-05T10:00:00+00:00')
   stores.failR2 = name => name === 'ListObjectsV2Command'
   expect((await requestPdf()).status).toBe(500)
-  expect(stores.pdfBucket.size).toBe(0)
+  expect(stores.pdfs.size).toBe(0)
   expect(report.pdf_storage).toBe('r2')
 })
 
@@ -157,8 +157,29 @@ it('makes a new PDF beside the archive while the photos are still there', async 
   expect(response).toMatchObject({ status: 200, body: { cached: false } })
   expect(storedPdf(response)).toBe('%PDF findings-second')
   expect(stores.r2.has(ARCHIVE)).toBe(true)
-  expect(report.pdf_storage).toBe('supabase')
-  expect((await requestPdf()).body).toMatchObject({ cached: true, url: response.body.url })
+  expect(report.pdf_storage).toBe('r2')
+  const next = await requestPdf()
+  expect(next.body.cached).toBe(true)
+  expect(storedPdf(next)).toBe('%PDF findings-second')
+})
+
+it('stores a new PDF in its own R2 folder and signs a link that lasts a week', async () => {
+  edit('findings-second', '2026-10-02T10:00:00+00:00')
+  const response = await requestPdf()
+  expect([...stores.pdfs.keys()]).toEqual([`pdfs/${REPORT}/${Date.parse('2026-10-02T10:00:00Z')}.pdf`])
+  expect(report).toMatchObject({ pdf_storage: 'r2', pdf_path: [...stores.pdfs.keys()][0] })
+  expect(new URL(response.body.url).searchParams.get('X-Amz-Expires')).toBe('604800')
+
+  const next = await requestPdf()
+  expect(next.body.cached).toBe(true)
+  expect(storedPdf(next)).toBe('%PDF findings-second')
+})
+
+it('says so when R2 is not configured, and makes no PDF', async () => {
+  edit('findings-second', '2026-10-02T10:00:00+00:00')
+  vi.stubEnv('R2_BUCKET_NAME', '')
+  expect(await requestPdf()).toMatchObject({ status: 500, body: { error: 'Missing R2 configuration' } })
+  expect(report.pdf_path).toBe(ARCHIVE)
 })
 
 it('makes a new PDF when the row says archived but the archive is gone', async () => {
@@ -195,7 +216,7 @@ it('gives two simultaneous requests the same current PDF', async () => {
   edit('findings-second', '2026-10-02T10:00:00+00:00')
   const responses = await Promise.all([requestPdf(), requestPdf()])
   expect(responses.map(storedPdf)).toEqual(['%PDF findings-second', '%PDF findings-second'])
-  expect(stores.pdfBucket.size).toBe(1)
+  expect(stores.pdfs.size).toBe(1)
 })
 
 it.each([
@@ -205,6 +226,6 @@ it.each([
   edit('findings-second', '2026-10-02T10:00:00+00:00')
   breakPhoto()
   expect((await requestPdf()).status).toBe(424)
-  expect(stores.pdfBucket.size).toBe(0)
+  expect(stores.pdfs.size).toBe(0)
   expect(report).toMatchObject({ pdf_path: ARCHIVE, pdf_generated_at: '2026-10-01T10:01:00+00:00' })
 })

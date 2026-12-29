@@ -2,7 +2,7 @@ import puppeteer from 'puppeteer-core'
 import sharp from 'sharp'
 import { createClient } from '@supabase/supabase-js'
 import { generateReportHTML } from './templates/report-template.js'
-import { findR2Pdf, getR2PdfUrl, getR2PhotoUrl, listR2Photos } from './lib/r2.js'
+import { findR2Pdf, getR2PdfUrl, getR2PhotoUrl, isR2Configured, listR2Photos, uploadR2Pdf } from './lib/r2.js'
 import { COMPANY_ID } from '../src/lib/constants.js'
 
 // Hosted Chromium binary — match @sparticuz/chromium-min installed version
@@ -79,6 +79,10 @@ export default async function handler(req, res) {
     return res.status(500).json({ error: 'Missing VITE_SUPABASE_URL or SUPABASE_SERVICE_ROLE_KEY env var' })
   }
 
+  if (!isR2Configured()) {
+    return res.status(500).json({ error: 'Missing R2 configuration' })
+  }
+
   // Service role key bypasses RLS — never expose this to the frontend
   const supabase = createClient(
     process.env.VITE_SUPABASE_URL,
@@ -106,11 +110,10 @@ export default async function handler(req, res) {
     ? new Date(report.report_date).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }).replace(/\//g, ' ')
     : 'Draft')
   const filename = `HSX Report ${reportLabel}.pdf`
-  const publicUrl = path => `${process.env.VITE_SUPABASE_URL}/storage/v1/object/public/report-pdfs/${path}`
 
-  let archive
+  let pdfStored
   try {
-    archive = await findR2Pdf(reportId)
+    const archive = await findR2Pdf(`${reportId}.pdf`)
     const photosOnlyInArchive = archive && (
       report.photos_purged_at ||
       !(await listR2Photos(`${report.job_sites.client_id}/${reportId}/`))
@@ -119,16 +122,16 @@ export default async function handler(req, res) {
     if (photosOnlyInArchive) {
       return res.status(200).json({ url: await getR2PdfUrl(archive.Key), filename, cached: true, archived: true })
     }
+    pdfStored = report.pdf_path && (report.pdf_storage !== 'r2' || await findR2Pdf(report.pdf_path))
   } catch (err) {
-    console.error(`Archive lookup failed for report ${reportId}:`, err.message)
-    return res.status(500).json({ error: 'Could not look up the archived PDF' })
+    console.error(`PDF lookup failed for report ${reportId}:`, err.message)
+    return res.status(500).json({ error: 'Could not look up the stored PDF' })
   }
 
   // Cache hit — PDF was generated after the last edit, just return its URL.
   const cachedFresh =
     !force &&
-    report.pdf_path &&
-    (report.pdf_storage !== 'r2' || archive) &&
+    pdfStored &&
     report.pdf_generated_at &&
     new Date(report.pdf_generated_at) >= new Date(report.updated_at)
 
@@ -142,11 +145,11 @@ export default async function handler(req, res) {
         })
       } catch (signError) {
         console.error('Failed to sign R2 PDF URL:', signError)
-        return res.status(500).json({ error: 'Could not prepare archived PDF' })
+        return res.status(500).json({ error: 'Could not prepare stored PDF' })
       }
     }
     return res.status(200).json({
-      url: `${publicUrl(report.pdf_path)}?v=${new Date(report.pdf_generated_at).getTime()}`,
+      url: `${process.env.VITE_SUPABASE_URL}/storage/v1/object/public/report-pdfs/${report.pdf_path}?v=${new Date(report.pdf_generated_at).getTime()}`,
       filename,
       cached: true,
     })
@@ -188,24 +191,16 @@ export default async function handler(req, res) {
     })
 
     const pdfBuffer = Buffer.from(pdf)
-    const storagePath = `${reportId}/${new Date(report.updated_at).getTime()}.pdf`
+    const key = `pdfs/${reportId}/${new Date(report.updated_at).getTime()}.pdf`
 
-    const { error: upErr } = await supabase.storage
-      .from('report-pdfs')
-      .upload(storagePath, pdfBuffer, {
-        contentType: 'application/pdf',
-        upsert: true,
-        cacheControl: '3600',
-      })
-    if (upErr) throw new Error(`PDF upload failed: ${upErr.message}`)
+    await uploadR2Pdf(key, pdfBuffer)
 
-    const generatedAt = new Date().toISOString()
     const { data: recorded, error: updErr } = await supabase
       .from('reports')
       .update({
-        pdf_path: storagePath,
-        pdf_generated_at: generatedAt,
-        pdf_storage: 'supabase',
+        pdf_path: key,
+        pdf_generated_at: new Date().toISOString(),
+        pdf_storage: 'r2',
         pdf_migrated_at: null,
       })
       .eq('id', reportId)
@@ -215,7 +210,7 @@ export default async function handler(req, res) {
     if (updErr || !recorded) throw new Error(updErr?.message || 'Report changed while its PDF was made')
 
     return res.status(200).json({
-      url: `${publicUrl(storagePath)}?v=${new Date(generatedAt).getTime()}`,
+      url: await getR2PdfUrl(key),
       filename,
       cached: false,
     })

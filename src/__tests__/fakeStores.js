@@ -19,7 +19,7 @@ export function installFakeStores() {
   const stores = {
     reports: [],
     r2: new Map(),
-    pdfBucket: new Map(),
+    pdfs: new Map(),
     photoBucket: new Map(),
     users: new Map(),
     deletions: [],
@@ -60,13 +60,6 @@ export function installFakeStores() {
       const user = stores.users.get(request.headers.get('Authorization').replace('Bearer ', ''))
       return user ? json(user) : json({ message: 'invalid token' }, 401)
     }
-    const pdfUpload = '/storage/v1/object/report-pdfs/'
-    if (path.startsWith(pdfUpload) && request.method === 'POST') {
-      const pdf = text.slice(text.indexOf('%PDF'))
-      await stores.beforePdfUpload(pdf)
-      stores.pdfBucket.set(path.slice(pdfUpload.length), pdf)
-      return json({ Key: 'stored' })
-    }
     const photoDownload = '/storage/v1/object/public/report-photos/'
     if (path.startsWith(photoDownload)) return stores.photoBucket.get(path.slice(photoDownload.length))()
     throw new Error(`Fake Supabase does not know ${request.method} ${path}`)
@@ -81,7 +74,12 @@ export function installFakeStores() {
       return { Contents: files.map(([Key, modified]) => ({ Key, LastModified: new Date(modified) })) }
     }
     if (name === 'PutObjectCommand') {
-      stores.r2.set(command.input.Key, new Date().toISOString())
+      const { Key, Body, ContentType } = command.input
+      if (ContentType === 'application/pdf') {
+        await stores.beforePdfUpload(String(Body))
+        stores.pdfs.set(Key, String(Body))
+      }
+      stores.r2.set(Key, new Date().toISOString())
       return {}
     }
     throw new Error(`Fake R2 does not know ${name}`)

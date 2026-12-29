@@ -5,9 +5,9 @@ Installable web app (PWA) for HSX Roofing crews to write roof inspection reports
 ## Stack
 
 - React + Vite, `vite-plugin-pwa`
-- Supabase (auth, database, newly generated PDFs)
+- Supabase (auth, database)
 - Vercel serverless functions for PDF generation (Puppeteer)
-- Cloudflare R2 for photos and archived PDFs
+- Cloudflare R2 for photos and PDFs
 
 ## Setup
 

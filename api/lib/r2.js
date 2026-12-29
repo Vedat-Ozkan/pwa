@@ -36,7 +36,17 @@ function getClient() {
   return client
 }
 
-export async function getR2PdfUrl(key, expiresIn = 3600) {
+export async function uploadR2Pdf(key, body) {
+  return getClient().send(new PutObjectCommand({
+    Bucket: process.env.R2_BUCKET_NAME,
+    Key: key,
+    Body: body,
+    ContentType: 'application/pdf',
+    CacheControl: 'private, max-age=3600',
+  }))
+}
+
+export async function getR2PdfUrl(key, expiresIn = 7 * 24 * 3600) {
   return getSignedUrl(
     getClient(),
     new GetObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: key }),
@@ -61,8 +71,7 @@ async function listR2Objects(prefix) {
   return objects
 }
 
-export async function findR2Pdf(reportId) {
-  const key = `${reportId}.pdf`
+export async function findR2Pdf(key) {
   return (await listR2Objects(key)).find(object => object.Key === key)
 }
 

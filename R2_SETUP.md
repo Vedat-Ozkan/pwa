@@ -3,8 +3,9 @@
 Report photos live in a private Cloudflare R2 bucket under `photos/`: the
 browser uploads them directly with a signed URL from `/api/photos`. The bucket
 root holds archived PDFs named `{reportId}.pdf`, made by a former archive job.
-New PDFs are stored in Supabase, one per saved version of a report. The app
-deletes nothing from either store.
+New PDFs go to `pdfs/{reportId}/`, one per saved version of a report. PDFs made
+before that may still be in Supabase and are served from there. The app deletes
+nothing from either store.
 
 ## 1. Create a bucket-scoped API token
 
@@ -24,8 +25,9 @@ R2_SECRET_ACCESS_KEY=<token secret access key>
 R2_BUCKET_NAME=hsx-report-pdfs
 ```
 
-Keep the bucket private. Downloads use one-hour presigned URLs, so neither a
-public `r2.dev` URL nor a custom domain is required.
+Keep the bucket private. Downloads use presigned URLs, valid for seven days for
+PDFs and one hour for photos, so neither a public `r2.dev` URL nor a custom
+domain is required.
 
 ## 3. Allow browser downloads and photo uploads from the app
 
