@@ -5,6 +5,8 @@ import migratePhotos from '../../api/migrate-photos-to-r2.js'
 import { call, installFakeStores, removeFakeStores } from './fakeStores.js'
 
 const PHOTO = 'client/report/before/photo.jpg'
+const photo = await sharp({ create: { width: 800, height: 800, channels: 3, background: 'red', noise: { type: 'gaussian', mean: 128, sigma: 30 } } }).jpeg().toBuffer()
+const half = photo.subarray(0, photo.length / 2)
 let stores
 
 beforeEach(() => {
@@ -21,7 +23,6 @@ afterEach(() => {
 const run = () => call(migratePhotos, { authorization: 'Bearer cron-secret' })
 
 it('copies a photo once and leaves the original alone', async () => {
-  const photo = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'red' } }).jpeg().toBuffer()
   stores.photoBucket.set(PHOTO, () => new Response(photo, { headers: { 'Content-Type': 'image/jpeg' } }))
   expect((await run()).body).toMatchObject({ migrated: 1, failed: 0, remaining: 0 })
   expect(stores.r2.has(`photos/${PHOTO}`)).toBe(true)
@@ -31,6 +32,9 @@ it('copies a photo once and leaves the original alone', async () => {
 it.each([
   ['an empty 204', () => new Response(null, { status: 204 })],
   ['an empty 200', () => new Response('')],
+  ['half a photo in a 206', () => new Response(half, { status: 206 })],
+  ['half a photo in a 200', () => new Response(half)],
+  ['a photo shorter than announced', () => new Response(photo, { headers: { 'Content-Length': String(photo.length + 1) } })],
   ['a page instead of a photo', () => new Response('<html></html>')],
 ])('does not take %s for a copied photo', async (_, answer) => {
   stores.photoBucket.set(PHOTO, answer)

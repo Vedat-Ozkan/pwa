@@ -21,9 +21,13 @@ function supabasePhotoUrl(path) {
 async function migratePhoto(path) {
   try {
     const response = await fetch(supabasePhotoUrl(path))
-    if (!response.ok) throw new Error(`Supabase download returned ${response.status}`)
+    if (response.status !== 200) throw new Error(`Supabase download returned ${response.status}`)
     const body = Buffer.from(await response.arrayBuffer())
-    await sharp(body).metadata()
+    const announced = response.headers.get('content-length')
+    if (announced !== null && Number(announced) !== body.length) {
+      throw new Error(`Supabase sent ${body.length} of ${announced} bytes`)
+    }
+    await sharp(body).stats()
 
     await uploadR2Photo(path, body, response.headers.get('content-type') || 'image/jpeg')
 
