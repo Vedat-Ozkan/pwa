@@ -15,6 +15,7 @@ function makeQuery(data) {
   return {
     select: vi.fn(() => ({
       order: vi.fn(() => Promise.resolve({ data, error: null })),
+      eq: vi.fn(() => ({ single: vi.fn(() => Promise.resolve({ data: null, error: null })) })),
     })),
     insert: vi.fn(() => Promise.resolve({ error: null })),
     update: vi.fn(() => ({ eq: vi.fn(() => Promise.resolve({ error: null })) })),
@@ -37,8 +38,8 @@ describe('ClientsPage', () => {
 
   it('renders a card for each client', async () => {
     supabase.from.mockReturnValue(makeQuery([
-      { id: '1', name: 'Acme Roofing', building: 'Tower A', address: '123 Main St', created_at: '2026-01-01' },
-      { id: '2', name: 'Beta Corp', building: null, address: null, created_at: '2026-01-02' },
+      { id: '1', client_name: 'Acme Roofing', client_address: '123 Main St', created_at: '2026-01-01' },
+      { id: '2', client_name: 'Beta Corp', client_address: null, created_at: '2026-01-02' },
     ]))
     renderPage()
     await waitFor(() => {
@@ -47,15 +48,12 @@ describe('ClientsPage', () => {
     })
   })
 
-  it('shows building and address when present', async () => {
+  it('shows the client address when present', async () => {
     supabase.from.mockReturnValue(makeQuery([
-      { id: '1', name: 'Acme', building: 'HQ Tower', address: '1 Bay St', created_at: '2026-01-01' },
+      { id: '1', client_name: 'Acme', client_address: '1 Bay St', created_at: '2026-01-01' },
     ]))
     renderPage()
-    await waitFor(() => {
-      expect(screen.getByText('HQ Tower')).toBeInTheDocument()
-      expect(screen.getByText('1 Bay St')).toBeInTheDocument()
-    })
+    await waitFor(() => expect(screen.getByText('1 Bay St')).toBeInTheDocument())
   })
 
   it('opens New Client modal when button is clicked', async () => {
@@ -78,13 +76,14 @@ describe('ClientsPage', () => {
   })
 
   it('creates a client and refreshes the list', async () => {
-    let calls = 0
-    supabase.from.mockImplementation(() => {
-      if (calls++ === 0) return makeQuery([])
-      return makeQuery([
-        { id: 'new-1', name: 'Fresh Client', building: null, address: null, created_at: '2026-04-14' },
-      ])
-    })
+    const clients = []
+    supabase.from.mockImplementation(() => ({
+      ...makeQuery([...clients]),
+      insert: vi.fn((form) => {
+        clients.push({ id: 'new-1', ...form })
+        return Promise.resolve({ error: null })
+      }),
+    }))
 
     renderPage()
     await waitFor(() => screen.getByText(/No clients yet/i))

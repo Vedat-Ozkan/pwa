@@ -20,7 +20,7 @@ describe('ClientModal', () => {
   })
 
   it('renders "Edit Client" title when initial data provided', () => {
-    renderModal({ initial: { id: '1', name: 'Acme Corp', building: '', address: '', billing: '', contact: '', phone: '', email: '' } })
+    renderModal({ initial: { id: '1', client_name: 'Acme Corp' } })
     expect(screen.getByText('Edit Client')).toBeInTheDocument()
   })
 
@@ -49,20 +49,20 @@ describe('ClientModal', () => {
     const user = userEvent.setup()
     await user.type(screen.getByPlaceholderText(/milestone property management/i), 'HSX Client')
     await user.click(screen.getByText('Save'))
-    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ name: 'HSX Client' }))
+    expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ client_name: 'HSX Client' }))
   })
 
   it('pre-fills all fields from initial data', () => {
     renderModal({
       initial: {
-        id: '1', name: 'Milestone', building: 'Tower A',
-        address: '123 Main St', billing: '456 Bay St',
-        contact: 'John', phone: '416-555-0000', email: 'john@test.com',
+        id: '1', client_name: 'Milestone',
+        client_address: '123 Main St', billing_address: '456 Bay St',
+        contact_person: 'John', phone: '416-555-0000', email: 'john@test.com',
       },
     })
     expect(screen.getByDisplayValue('Milestone')).toBeInTheDocument()
-    expect(screen.getByDisplayValue('Tower A')).toBeInTheDocument()
     expect(screen.getByDisplayValue('123 Main St')).toBeInTheDocument()
+    expect(screen.getByDisplayValue('456 Bay St')).toBeInTheDocument()
     expect(screen.getByDisplayValue('John')).toBeInTheDocument()
     expect(screen.getByDisplayValue('416-555-0000')).toBeInTheDocument()
     expect(screen.getByDisplayValue('john@test.com')).toBeInTheDocument()
@@ -75,7 +75,7 @@ describe('ClientModal', () => {
 
     rerender(
       <ClientModal
-        initial={{ id: '1', name: 'X', building: '', address: '', billing: '', contact: '', phone: '', email: '' }}
+        initial={{ id: '1', client_name: 'X' }}
         onSave={vi.fn()}
         onClose={vi.fn()}
         onDelete={vi.fn()}

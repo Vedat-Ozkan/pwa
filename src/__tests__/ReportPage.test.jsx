@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, waitFor, within, act } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import ReportPage from '../pages/ReportPage.jsx'
@@ -69,8 +69,8 @@ vi.mock('../components/ReportPDFPreview.jsx', () => ({
 import { supabase } from '../lib/supabase.js'
 
 const CLIENT = {
-  id: 'c1', name: 'Acme Corp', building: 'HQ',
-  address: '1 Main St', billing: '', contact: 'Bob', phone: '555', email: 'b@t.com',
+  id: 'c1', client_name: 'Acme Corp',
+  client_address: '1 Main St', billing_address: '', contact_person: 'Bob', phone: '555', email: 'b@t.com',
 }
 
 function makeClientChain(data = null, error = null) {
@@ -87,11 +87,11 @@ function makeClientChain(data = null, error = null) {
 
 function renderNewReport() {
   return render(
-    <MemoryRouter initialEntries={['/clients/c1/reports/new']}>
+    <MemoryRouter initialEntries={['/clients/c1/sites/s1/reports/new']}>
       <Routes>
-        <Route path="/clients/:clientId/reports/new" element={<ReportPage />} />
-        <Route path="/clients/:clientId/reports/:reportId" element={<ReportPage />} />
-        <Route path="/clients/:clientId" element={<div>Client Page</div>} />
+        <Route path="/clients/:clientId/sites/:siteId/reports/new" element={<ReportPage />} />
+        <Route path="/clients/:clientId/sites/:siteId/reports/:reportId" element={<ReportPage />} />
+        <Route path="/clients/:clientId/sites/:siteId" element={<div>Site Page</div>} />
       </Routes>
     </MemoryRouter>
   )
@@ -175,24 +175,18 @@ describe('ReportPage — new report', () => {
   it('shows italic signature preview when name is entered', async () => {
     renderNewReport()
     await waitFor(() => screen.getByText('Signature'))
-    await userEvent.setup().type(screen.getByPlaceholderText(/full name.*signature/i), 'John Smith')
+    const user = userEvent.setup()
+    await user.clear(screen.getByPlaceholderText(/full name.*signature/i))
+    expect(screen.queryByText('SIGNATURE PREVIEW')).not.toBeInTheDocument()
+    await user.type(screen.getByPlaceholderText(/full name.*signature/i), 'John Smith')
     expect(screen.getByText('SIGNATURE PREVIEW')).toBeInTheDocument()
     expect(screen.getByText('John Smith')).toBeInTheDocument()
   })
 
-  it('PDF section shows preview button initially', async () => {
+  it('shows the PDF section with the live preview', async () => {
     renderNewReport()
-    await waitFor(() => screen.getByText('PDF'))
-    expect(screen.getByText(/Preview.*Download PDF/i)).toBeInTheDocument()
-  })
-
-  it('loads PDF preview component on demand', async () => {
-    renderNewReport()
-    await waitFor(() => screen.getByText(/Preview.*Download PDF/i))
-    await act(async () => {
-      await userEvent.setup().click(screen.getByText(/Preview.*Download PDF/i))
-    })
-    await waitFor(() => screen.getByTestId('pdf-preview-stub'))
+    await waitFor(() => screen.getByText('PDF Report'))
+    expect(screen.getByTestId('pdf-preview-stub')).toBeInTheDocument()
   })
 })
 
@@ -205,7 +199,7 @@ describe('ReportPage — photo sections', () => {
   it('renders Before, Progress, After headers', async () => {
     renderNewReport()
     await waitFor(() => screen.getByText('Before'))
-    expect(screen.getByText('Progress')).toBeInTheDocument()
+    expect(screen.getByText('In Progress')).toBeInTheDocument()
     expect(screen.getByText('After')).toBeInTheDocument()
   })
 
@@ -223,12 +217,12 @@ describe('ReportPage — photo sections', () => {
     expect(screen.getByText('Choose from Gallery')).toBeInTheDocument()
   })
 
-  it('dismisses bottom sheet on Cancel', async () => {
+  it('dismisses bottom sheet with its close button', async () => {
     renderNewReport()
     await waitFor(() => screen.getAllByText(/Add.*Photos/i))
     const user = userEvent.setup()
     await user.click(screen.getAllByText(/Add.*Photos/i)[0])
-    await user.click(screen.getByText('Cancel'))
+    await user.click(screen.getByRole('button', { name: '' }))
     expect(screen.queryByText('Take Photo')).not.toBeInTheDocument()
   })
 })
