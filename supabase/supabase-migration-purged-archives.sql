@@ -29,6 +29,8 @@ drop policy if exists "allow all deletes" on storage.objects;
 
 commit;
 
+notify pgrst, 'reload schema';
+
 -- Compare: 125 reports, 124 PDFs in R2, 116 purged, 116 recorded, then zeros.
 select
   count(*) as reports,
