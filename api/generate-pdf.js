@@ -2,7 +2,7 @@ import puppeteer from 'puppeteer-core'
 import sharp from 'sharp'
 import { createClient } from '@supabase/supabase-js'
 import { generateReportHTML } from './templates/report-template.js'
-import { deleteR2Pdf, getR2PdfUrl, getR2PhotoUrl, isR2Configured } from './lib/r2.js'
+import { findR2Pdf, getR2PdfUrl, getR2PhotoUrl, listR2Photos } from './lib/r2.js'
 import { COMPANY_ID } from '../src/lib/constants.js'
 
 // Hosted Chromium binary — match @sparticuz/chromium-min installed version
@@ -13,28 +13,23 @@ const CHROMIUM_URL =
 // still just over 2x that display width for zooming, while avoiding bytes the
 // PDF cannot use. Uploads are capped at 800px client-side; this also downsizes
 // older originals. Done server-side because Supabase image transforms are not
-// available on the free plan. The generated PDF remains for a full year after
-// its source photos are removed, so its encoding has the largest storage impact.
+// available on the free plan. Every generated PDF is kept, so its encoding has
+// the largest storage impact.
 const PHOTO_WIDTH = 720
 const PHOTO_QUALITY = 72
 
 async function inlinePhoto(photo) {
   if (photo?.path) photo = { ...photo, url: await getR2PhotoUrl(photo.path) }
-  if (!photo?.url) return photo
-  try {
-    const res = await fetch(photo.url)
-    if (!res.ok) throw new Error(`Photo fetch ${res.status}: ${photo.url}`)
-    const input = Buffer.from(await res.arrayBuffer())
-    const output = await sharp(input)
-      .rotate() // honour EXIF orientation
-      .resize({ width: PHOTO_WIDTH, withoutEnlargement: true })
-      .jpeg({ quality: PHOTO_QUALITY, mozjpeg: true })
-      .toBuffer()
-    return { ...photo, url: `data:image/jpeg;base64,${output.toString('base64')}` }
-  } catch (err) {
-    console.warn('Photo inline failed, keeping remote URL:', err?.message)
-    return photo
-  }
+  if (!photo?.url) throw new Error('The photo is no longer stored')
+  const res = await fetch(photo.url)
+  if (!res.ok) throw new Error(`Photo fetch ${res.status}: ${photo.path ?? photo.url}`)
+  const input = Buffer.from(await res.arrayBuffer())
+  const output = await sharp(input)
+    .rotate() // honour EXIF orientation
+    .resize({ width: PHOTO_WIDTH, withoutEnlargement: true })
+    .jpeg({ quality: PHOTO_QUALITY, mozjpeg: true })
+    .toBuffer()
+  return { ...photo, url: `data:image/jpeg;base64,${output.toString('base64')}` }
 }
 
 async function inlineAllPhotos(data) {
@@ -107,32 +102,38 @@ export default async function handler(req, res) {
     return res.status(404).json({ error: 'Report not found', detail: error?.message })
   }
 
-  // Reports older than a year have their PDF deleted (cleanup-storage.js) —
-  // by then the source photos are long gone too, so regenerating would just
-  // produce a photo-less PDF. Refuse instead of silently faking one.
-  if (report.pdf_deleted_at) {
-    return res.status(410).json({ error: 'PDF deleted', pdfDeletedAt: report.pdf_deleted_at })
-  }
-
   const reportLabel = report.data?.name || (report.report_date
     ? new Date(report.report_date).toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }).replace(/\//g, ' ')
     : 'Draft')
   const filename = `HSX Report ${reportLabel}.pdf`
-  const storagePath = `${reportId}.pdf`
-  const publicUrl = `${process.env.VITE_SUPABASE_URL}/storage/v1/object/public/report-pdfs/${storagePath}`
+  const publicUrl = path => `${process.env.VITE_SUPABASE_URL}/storage/v1/object/public/report-pdfs/${path}`
+
+  let archive
+  try {
+    archive = await findR2Pdf(reportId)
+    const photosOnlyInArchive = archive && (
+      report.photos_purged_at ||
+      !(await listR2Photos(`${report.job_sites.client_id}/${reportId}/`))
+        .some(photo => photo.LastModified < archive.LastModified)
+    )
+    if (photosOnlyInArchive) {
+      return res.status(200).json({ url: await getR2PdfUrl(archive.Key), filename, cached: true, archived: true })
+    }
+  } catch (err) {
+    console.error(`Archive lookup failed for report ${reportId}:`, err.message)
+    return res.status(500).json({ error: 'Could not look up the archived PDF' })
+  }
 
   // Cache hit — PDF was generated after the last edit, just return its URL.
   const cachedFresh =
     !force &&
     report.pdf_path &&
+    (report.pdf_storage !== 'r2' || archive) &&
     report.pdf_generated_at &&
     new Date(report.pdf_generated_at) >= new Date(report.updated_at)
 
   if (cachedFresh) {
     if (report.pdf_storage === 'r2') {
-      if (!isR2Configured()) {
-        return res.status(500).json({ error: 'PDF is archived but R2 is not configured' })
-      }
       try {
         return res.status(200).json({
           url: await getR2PdfUrl(report.pdf_path),
@@ -145,7 +146,7 @@ export default async function handler(req, res) {
       }
     }
     return res.status(200).json({
-      url: `${publicUrl}?v=${new Date(report.pdf_generated_at).getTime()}`,
+      url: `${publicUrl(report.pdf_path)}?v=${new Date(report.pdf_generated_at).getTime()}`,
       filename,
       cached: true,
     })
@@ -161,7 +162,13 @@ export default async function handler(req, res) {
 
   // Inline all photos as base64 before handing HTML to Puppeteer — avoids
   // sequential network fetches inside the headless browser.
-  const dataWithInlinedPhotos = await inlineAllPhotos(report.data)
+  let dataWithInlinedPhotos
+  try {
+    dataWithInlinedPhotos = await inlineAllPhotos(report.data)
+  } catch (err) {
+    console.error(`No PDF for report ${reportId}, a photo could not be loaded:`, err.message)
+    return res.status(424).json({ error: 'A photo could not be loaded' })
+  }
   const reportForHtml = { ...report, data: dataWithInlinedPhotos }
   const html = generateReportHTML(reportForHtml, client, site, logoSrc, company)
 
@@ -181,6 +188,7 @@ export default async function handler(req, res) {
     })
 
     const pdfBuffer = Buffer.from(pdf)
+    const storagePath = `${reportId}/${new Date(report.updated_at).getTime()}.pdf`
 
     const { error: upErr } = await supabase.storage
       .from('report-pdfs')
@@ -192,7 +200,7 @@ export default async function handler(req, res) {
     if (upErr) throw new Error(`PDF upload failed: ${upErr.message}`)
 
     const generatedAt = new Date().toISOString()
-    const { error: updErr } = await supabase
+    const { data: recorded, error: updErr } = await supabase
       .from('reports')
       .update({
         pdf_path: storagePath,
@@ -201,16 +209,13 @@ export default async function handler(req, res) {
         pdf_migrated_at: null,
       })
       .eq('id', reportId)
-    if (updErr) throw new Error(`Failed to record generated PDF: ${updErr.message}`)
-
-    if (report.pdf_storage === 'r2' && isR2Configured()) {
-      try { await deleteR2Pdf(report.pdf_path) } catch (deleteError) {
-        console.warn('Failed to remove superseded R2 PDF:', deleteError.message)
-      }
-    }
+      .eq('updated_at', report.updated_at)
+      .select('id')
+      .maybeSingle()
+    if (updErr || !recorded) throw new Error(updErr?.message || 'Report changed while its PDF was made')
 
     return res.status(200).json({
-      url: `${publicUrl}?v=${new Date(generatedAt).getTime()}`,
+      url: `${publicUrl(storagePath)}?v=${new Date(generatedAt).getTime()}`,
       filename,
       cached: false,
     })

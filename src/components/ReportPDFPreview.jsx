@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react'
 import { LEAK_SOURCES, WORK_STATUSES } from '../lib/constants.js'
 import { fmtDate, photoSrc } from '../lib/utils.js'
 import { supabase } from '../lib/supabase.js'
+import ArchivedNotice from './ArchivedNotice.jsx'
 
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent)
 
@@ -29,8 +30,8 @@ function runAction(action, { file, url, filename }) {
   URL.revokeObjectURL(objUrl)
 }
 
-export default function ReportPDFPreview({ form, client, site, company, reportId, isNew, savedVersion = 0, isDirty = false, onSave }) {
-  // status: 'idle' | 'loading' | 'ready' | 'error'
+export default function ReportPDFPreview({ form, client, site, company, reportId, isNew, savedVersion = 0, isDirty = false, onSave, archived = false, onArchived }) {
+  // status: 'idle' | 'loading' | 'ready' | 'error' | 'photo-missing'
   const [status, setStatus] = useState('idle')
   const [cached, setCached] = useState(null)   // { file, url, filename }
   const [pending, setPending] = useState(null) // 'share' | 'download' | null
@@ -46,6 +47,7 @@ export default function ReportPDFPreview({ form, client, site, company, reportId
     setStatus('loading')
     setCached(null)
     ;(async () => {
+      let failure = 'error'
       try {
         const { data: { session } } = await supabase.auth.getSession()
         const res = await fetch('/api/generate-pdf', {
@@ -53,14 +55,11 @@ export default function ReportPDFPreview({ form, client, site, company, reportId
           headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token}` },
           body: JSON.stringify({ reportId }),
         })
-        if (res.status === 410) {
-          if (cancelled) return
-          setStatus('deleted')
-          return
-        }
+        if (res.status === 424) failure = 'photo-missing'
         if (!res.ok) throw new Error(`Server ${res.status}`)
-        const { url, filename } = await res.json()
+        const { url, filename, archived } = await res.json()
         if (cancelled) return
+        onArchived?.(Boolean(archived))
         const blobRes = await fetch(url)
         if (!blobRes.ok) throw new Error(`Blob ${blobRes.status}`)
         const blob = await blobRes.blob()
@@ -78,11 +77,13 @@ export default function ReportPDFPreview({ form, client, site, company, reportId
       } catch (err) {
         if (cancelled) return
         console.error('PDF prepare error:', err)
-        setStatus('error')
+        pendingRef.current = null
+        setPending(null)
+        setStatus(failure)
       }
     })()
     return () => { cancelled = true }
-  }, [reportId, isNew, savedVersion, retryKey])
+  }, [reportId, isNew, savedVersion, retryKey, onArchived])
 
   async function onAction(action) {
     // Dirty form → save first. The save bumps savedVersion, which restarts
@@ -100,7 +101,7 @@ export default function ReportPDFPreview({ form, client, site, company, reportId
     if (cached) { runAction(action, cached); return }
     pendingRef.current = action
     setPending(action)
-    if (status === 'error') setRetryKey(k => k + 1)
+    if (status === 'error' || status === 'photo-missing') setRetryKey(k => k + 1)
   }
 
   return (
@@ -118,12 +119,9 @@ export default function ReportPDFPreview({ form, client, site, company, reportId
         <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.6)', textAlign: 'center' }}>
           Save the report first to download or share the PDF.
         </p>
-      ) : status === 'deleted' ? (
-        <p style={{ fontSize: 13, color: 'rgba(255,255,255,0.6)', textAlign: 'center' }}>
-          This report is over a year old — its PDF was removed to save storage space.
-        </p>
       ) : (
         <>
+          {archived && <ArchivedNotice />}
           <StatusPill status={isDirty ? 'dirty' : status} />
           {(() => {
             const busy = pending !== null || (status === 'loading' && !isDirty)
@@ -155,6 +153,12 @@ export default function ReportPDFPreview({ form, client, site, company, reportId
               Could not prepare PDF. Tap Download or Share to retry.
             </p>
           )}
+          {status === 'photo-missing' && !pending && (
+            <p style={{ fontSize: 12, color: '#f87171', textAlign: 'center', marginTop: 8 }}>
+              One of the photos could not be loaded, so no PDF was made. Tap Download or Share to retry.
+              If it keeps failing, remove the photo that does not show above and save.
+            </p>
+          )}
         </>
       )}
     </div>
@@ -166,6 +170,7 @@ function StatusPill({ status }) {
     loading: { text: 'Preparing PDF…', color: 'rgba(255,255,255,0.7)', dot: '#e0b84a' },
     ready:   { text: 'PDF ready',       color: 'rgba(255,255,255,0.85)', dot: '#4ade80' },
     error:   { text: 'Preparation failed', color: '#fca5a5', dot: '#f87171' },
+    'photo-missing': { text: 'A photo could not be loaded', color: '#fca5a5', dot: '#f87171' },
     dirty:   { text: 'Unsaved changes — will save on Download/Share', color: 'rgba(255,255,255,0.7)', dot: '#e0b84a' },
   }
   const info = map[status]

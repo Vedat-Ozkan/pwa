@@ -4,22 +4,13 @@ import { supabase } from '../lib/supabase.js'
 import PhotoSection from '../components/PhotoSection.jsx'
 import { Toast, useToast } from '../components/Toast.jsx'
 import ReportPDFPreview from '../components/ReportPDFPreview.jsx'
+import ArchivedNotice from '../components/ArchivedNotice.jsx'
 import BottomSheetPicker from '../components/BottomSheetPicker.jsx'
 import { ROOF_TYPES, SERVICE_TYPES, LEAK_SOURCES, WORK_STATUSES, COMPANY_ID } from '../lib/constants.js'
 import { randomId, fmtDate } from '../lib/utils.js'
 import { useUpdateGuard } from '../lib/updateGuard.js'
 
 function replacer(_, v) { return v === undefined ? null : v }
-
-// cleanup-storage.js only ever looks at reports where photos_purged_at IS
-// NULL, so a report that already went through one purge cycle needs that
-// flag cleared again the moment a live photo is saved onto it — otherwise
-// photos added after the first purge would never become eligible for a
-// second one.
-function hasLivePhoto(photos) {
-  const groups = photos ?? {}
-  return [...(groups.before ?? []), ...(groups.progress ?? []), ...(groups.after ?? [])].some(p => p.path)
-}
 
 function localToday() {
   const d = new Date()
@@ -64,6 +55,7 @@ export default function ReportPage() {
   const [loading, setLoading] = useState(!isNew)
   const [saving, setSaving] = useState(false)
   const [savedVersion, setSavedVersion] = useState(0)
+  const [archived, setArchived] = useState(false)
   const [reportDbId] = useState(randomId)
 
   const effectiveReportId = isNew ? reportDbId : reportId
@@ -186,8 +178,6 @@ export default function ReportPage() {
       },
     }
 
-    if (hasLivePhoto(form.photos)) payload.photos_purged_at = null
-
     let error
     if (isNew) {
       ;({ error } = await supabase.from('reports').insert({ id: effectiveReportId, ...payload }))
@@ -237,6 +227,8 @@ export default function ReportPage() {
       </header>
 
       <main className="page" style={{ paddingTop: 20, paddingBottom: 0 }}>
+
+        {archived && <ArchivedNotice />}
 
         {/* ── Project Information ── */}
         <Section title="Project Information">
@@ -522,6 +514,8 @@ export default function ReportPage() {
             savedVersion={savedVersion}
             isDirty={isDirty}
             onSave={save}
+            archived={archived}
+            onArchived={setArchived}
           />
         </div>
 

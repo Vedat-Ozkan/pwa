@@ -112,6 +112,15 @@ it('drops the photo from the report when its removal is saved', async () => {
   expect(rows.reports[0].data.photos.before).toEqual([])
 })
 
+it('leaves the mark that photos were purged when a new photo is saved', async () => {
+  rows.reports[0].photos_purged_at = '2026-11-01T08:00:00Z'
+  open(REPORT_URL)
+  fireEvent.change(await screen.findByDisplayValue('Roof A'), { target: { value: 'Roof B' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await screen.findByText('Saved')
+  expect(rows.reports[0].photos_purged_at).toBe('2026-11-01T08:00:00Z')
+})
+
 it('keeps the files of a report that could not be deleted', async () => {
   open('/clients/c1/sites/s1')
   await screen.findByText('Roof A')

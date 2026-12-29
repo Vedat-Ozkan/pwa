@@ -1,8 +1,5 @@
 import {
-  DeleteObjectCommand,
-  DeleteObjectsCommand,
   GetObjectCommand,
-  HeadObjectCommand,
   ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
@@ -39,30 +36,6 @@ function getClient() {
   return client
 }
 
-export async function uploadR2Pdf(key, body) {
-  return getClient().send(new PutObjectCommand({
-    Bucket: process.env.R2_BUCKET_NAME,
-    Key: key,
-    Body: body,
-    ContentType: 'application/pdf',
-    CacheControl: 'private, max-age=3600',
-  }))
-}
-
-export async function headR2Pdf(key) {
-  return getClient().send(new HeadObjectCommand({
-    Bucket: process.env.R2_BUCKET_NAME,
-    Key: key,
-  }))
-}
-
-export async function deleteR2Pdf(key) {
-  return getClient().send(new DeleteObjectCommand({
-    Bucket: process.env.R2_BUCKET_NAME,
-    Key: key,
-  }))
-}
-
 export async function getR2PdfUrl(key, expiresIn = 3600) {
   return getSignedUrl(
     getClient(),
@@ -80,7 +53,6 @@ async function listR2Objects(prefix) {
       Bucket: process.env.R2_BUCKET_NAME,
       ContinuationToken: continuationToken,
       Prefix: prefix,
-      Delimiter: prefix ? undefined : '/', // bucket root holds PDFs; photos live under photos/
     }))
     objects.push(...(page.Contents ?? []))
     continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined
@@ -89,16 +61,17 @@ async function listR2Objects(prefix) {
   return objects
 }
 
-export function listR2Pdfs() {
-  return listR2Objects()
+export async function findR2Pdf(reportId) {
+  const key = `${reportId}.pdf`
+  return (await listR2Objects(key)).find(object => object.Key === key)
 }
 
 // Report photos share the bucket under photos/, keyed by the same
 // {clientId}/{reportId}/{label}/{id} path they had in Supabase Storage.
 const PHOTO_PREFIX = 'photos/'
 
-export function listR2Photos() {
-  return listR2Objects(PHOTO_PREFIX)
+export function listR2Photos(folder = '') {
+  return listR2Objects(PHOTO_PREFIX + folder)
 }
 
 export async function uploadR2Photo(path, body, contentType) {
@@ -124,13 +97,4 @@ export async function getR2PhotoUrl(path, expiresIn = 3600) {
     new GetObjectCommand({ Bucket: process.env.R2_BUCKET_NAME, Key: PHOTO_PREFIX + path }),
     { expiresIn }
   )
-}
-
-export async function deleteR2Photos(paths) {
-  for (let i = 0; i < paths.length; i += 1000) {
-    await getClient().send(new DeleteObjectsCommand({
-      Bucket: process.env.R2_BUCKET_NAME,
-      Delete: { Objects: paths.slice(i, i + 1000).map(path => ({ Key: PHOTO_PREFIX + path })) },
-    }))
-  }
 }
